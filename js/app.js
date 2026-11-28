@@ -147,6 +147,7 @@ function viewHome() {
     <div class="card stat"><div class="label">Menor saldo nos próximos ${p.months.length} meses</div><div class="value">${money(minM ? minM.end : p.startBalance)}</div>
       <div class="sub">${minM ? `em ${monthLabel(minM.month, true)}` : ''} ${minM && minM.end < (state.settings.minBalanceAlert || 0) ? '<span class="chip neg">⚠ abaixo do mínimo</span>' : ''}</div></div>
   </div>
+  ${accountsCard(t, upcoming)}
   <div class="grid g-main mt">
     <div class="card"><h2>Saldo previsto no fim de cada mês <span class="right"><button class="btn ghost sm" data-tab="projecao">Detalhar →</button></span></h2><div class="chart" id="chart"></div></div>
     <div class="card"><h2>Próximas faturas</h2>${upcoming.length ? `<div class="list">${upcoming.map(({ c, m, b }) => `
@@ -165,6 +166,32 @@ function viewHome() {
       return `<div class="hbar" title="${esc(id)}: ${brl(v)}${b ? ` de ${brl(b)}` : ''}"><span class="name">${esc(id)}</span><div class="track"><div class="fill" style="width:${(v / maxCat) * 100}%;${b && v > b ? 'background:var(--critical)' : ''}"></div>${b ? `<div class="budget" style="left:${(b / maxCat) * 100}%"></div>` : ''}</div><span class="num small">${brl(v)}</span></div>`;
     }).join('') : '<div class="empty small">Sem gastos neste mês ainda.</div>'}</div>
   </div>`;
+}
+
+// ---- saldo de cada conta (tela inicial) ----
+const KIND_LABEL = { checking: 'Conta corrente', savings: 'Poupança', cash: 'Dinheiro', credit: 'Cartão' };
+function accountsCard(t, upcoming) {
+  const accs = live(state.accounts);
+  if (!accs.length) return '';
+  const cash = accs.filter(a => a.kind !== 'credit').map(a => ({ a, v: C.accountBalance(state, a) })).sort((x, y) => y.v - x.v);
+  const cards = accs.filter(a => a.kind === 'credit');
+  const when = a => a.source === 'pluggy' && a.balanceAt ? `atualizado ${new Date(a.balanceAt).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}` : (a.source === 'pluggy' ? '' : 'manual');
+  const cashRows = cash.map(({ a, v }) => `<div class="li"><div class="main"><div class="title">${esc(a.name)}</div>
+      <div class="meta"><span>${KIND_LABEL[a.kind] || ''}</span>${when(a) ? `<span>· ${when(a)}</span>` : ''}${a.includeInBalance === false ? '<span class="chip">fora do saldo</span>' : ''}</div></div>
+      <div class="amt">${money(v)}</div></div>`).join('');
+  const cardRows = cards.map(c => {
+    const up = upcoming.find(u => u.c.id === c.id);
+    const avail = c.available != null ? c.available : null;
+    return `<div class="li"><div class="main"><div class="title">${esc(c.name)}</div>
+      <div class="meta"><span>${up ? `fatura ${monthLabel(up.m)} · vence dia ${c.dueDay}` : 'sem fatura em aberto'}</span>${avail != null ? `<span>· disponível ${brl(avail)}</span>` : ''}</div></div>
+      <div class="amt">${money(up ? -up.b.total : 0)}</div></div>`;
+  }).join('');
+  const total = cash.filter(x => x.a.includeInBalance !== false).reduce((s, x) => s + x.v, 0);
+  return `<div class="card mt"><h2>Saldo por conta <span class="right small">Total em conta: <b>${money(round2(total))}</b></span></h2>
+    <div class="grid ${cards.length && cash.length ? 'g2' : ''}">
+      ${cash.length ? `<div><div class="tiny">Contas</div><div class="list">${cashRows}</div></div>` : ''}
+      ${cards.length ? `<div><div class="tiny">Cartões — próxima fatura</div><div class="list">${cardRows}</div></div>` : ''}
+    </div></div>`;
 }
 
 // ---- gráfico de projeção (SVG com tooltip) ----
