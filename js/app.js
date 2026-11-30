@@ -3,6 +3,7 @@ import * as Drive from './drive.js';
 import * as Pluggy from './pluggy.js';
 import { demoState } from './demo.js';
 import { CONFIG } from './config.js';
+import * as Cal from './calendar.js';
 
 const { brl, live, monthKey, monthLabel, addMonths, round2 } = C;
 const $ = s => document.querySelector(s);
@@ -83,12 +84,13 @@ const closeModal = () => document.querySelectorAll('.modal-bg').forEach(m => m.r
 const ICONS = {
   inicio: 'M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z',
   lancamentos: 'M4 6h16M4 12h16M4 18h10',
+  pagar: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M9 15l2 2 4-4',
   cartoes: 'M3 6h18v12H3zM3 10h18M7 15h4',
   projecao: 'M3 20h18M5 16l4-5 4 3 6-8',
   planejar: 'M8 3v3M16 3v3M4 8h16v12H4zM8 13h3M8 17h6',
   ajustes: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM4 12h2M18 12h2M12 4v2M12 18v2M6.3 6.3l1.4 1.4M16.3 16.3l1.4 1.4M6.3 17.7l1.4-1.4M16.3 7.7l1.4-1.4',
 };
-const TABS = [['inicio', 'Início'], ['lancamentos', 'Lançamentos'], ['cartoes', 'Cartões'], ['projecao', 'Projeção'], ['planejar', 'Planejar'], ['ajustes', 'Ajustes']];
+const TABS = [['inicio', 'Início'], ['pagar', 'A pagar'], ['lancamentos', 'Lançamentos'], ['cartoes', 'Cartões'], ['projecao', 'Projeção'], ['planejar', 'Planejar'], ['ajustes', 'Ajustes']];
 function renderTabs() {
   $('#tabs').innerHTML = TABS.map(([id, label]) => `<button data-tab="${id}" class="${ui.tab === id ? 'on' : ''}">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${ICONS[id]}"/></svg>${label}</button>`).join('');
@@ -106,7 +108,7 @@ const catColor = id => (C.catById(state, id) || {}).color || '#9c9c9c';
 function render() {
   renderTabs();
   const v = $('#view');
-  const views = { inicio: viewHome, lancamentos: viewTx, cartoes: viewCards, projecao: viewProjection, planejar: viewPlan, ajustes: viewSettings };
+  const views = { inicio: viewHome, pagar: viewPagar, lancamentos: viewTx, cartoes: viewCards, projecao: viewProjection, planejar: viewPlan, ajustes: viewSettings };
   v.innerHTML = (state.demo ? `<div class="banner warn"><span><b>Modo demonstração</b> — dados fictícios.</span><span class="spacer"></span><button class="btn sm" data-act="exitDemo">Sair da demonstração</button></div>` : '')
     + (views[ui.tab] || viewHome)();
   if (ui.tab === 'inicio' || ui.tab === 'projecao') mountChart();
@@ -147,6 +149,7 @@ function viewHome() {
     <div class="card stat"><div class="label">Menor saldo nos próximos ${p.months.length} meses</div><div class="value">${money(minM ? minM.end : p.startBalance)}</div>
       <div class="sub">${minM ? `em ${monthLabel(minM.month, true)}` : ''} ${minM && minM.end < (state.settings.minBalanceAlert || 0) ? '<span class="chip neg">⚠ abaixo do mínimo</span>' : ''}</div></div>
   </div>
+  ${dueSoonCard(t)}
   ${accountsCard(t, upcoming)}
   <div class="grid g-main mt">
     <div class="card"><h2>Saldo previsto no fim de cada mês <span class="right"><button class="btn ghost sm" data-tab="projecao">Detalhar →</button></span></h2><div class="chart" id="chart"></div></div>
@@ -166,6 +169,86 @@ function viewHome() {
       return `<div class="hbar" title="${esc(id)}: ${brl(v)}${b ? ` de ${brl(b)}` : ''}"><span class="name">${esc(id)}</span><div class="track"><div class="fill" style="width:${(v / maxCat) * 100}%;${b && v > b ? 'background:var(--critical)' : ''}"></div>${b ? `<div class="budget" style="left:${(b / maxCat) * 100}%"></div>` : ''}</div><span class="num small">${brl(v)}</span></div>`;
     }).join('') : '<div class="empty small">Sem gastos neste mês ainda.</div>'}</div>
   </div>`;
+}
+
+// ---- contas a pagar ----
+const STATUS = {
+  paga: ['ok', 'paga'], pendente: ['', 'a vencer'], atrasada: ['neg', 'atrasada'], cartao: ['', 'no cartão'],
+};
+function dueRow(o, t) {
+  const [cls, label] = STATUS[o.status];
+  const d = C.parseYmd(o.date);
+  const diff = Math.round((d - new Date(t.getFullYear(), t.getMonth(), t.getDate())) / 864e5);
+  const when = o.status === 'paga' ? `paga em ${fmtDate(o.paidAt)}${o.tx ? ' · achada no extrato' : ''}`
+    : o.status === 'cartao' ? `vai para a fatura do ${esc(accName(o.rec.payWith))}`
+    : diff === 0 ? '<b>vence hoje</b>' : diff === 1 ? 'vence amanhã' : diff > 1 ? `vence em ${diff} dias` : `venceu há ${-diff} dia(s)`;
+  const btn = o.status === 'pendente' || o.status === 'atrasada'
+    ? `<button class="btn sm primary" data-act="payBill" data-k="${esc(o.key)}">Paguei</button>`
+    : o.status === 'paga' ? `<button class="btn ghost sm" data-act="unpayBill" data-k="${esc(o.key)}">Desfazer</button>` : '';
+  return `<div class="li due"><div style="width:44px;text-align:center;flex:none"><div style="font-size:1.25rem;font-weight:600;line-height:1">${d.getDate()}</div><div class="tiny">${monthLabel(o.date.slice(0, 7)).split('/')[0]}</div></div>
+    <div class="main"><div class="title">${esc(o.rec.name)}</div><div class="meta"><span class="chip ${cls}">${label}</span><span>${when}</span></div></div>
+    <div class="amt">${money(-o.amount)}</div>${btn}</div>`;
+}
+function dueSoonCard(t) {
+  const cur = monthKey(t), nxt = addMonths(cur, 1);
+  const limit = new Date(t); limit.setDate(limit.getDate() + 7);
+  const lim = C.ymd(limit);
+  const list = [...C.billsStatus(state, addMonths(cur, -1), t), ...C.billsStatus(state, cur, t), ...C.billsStatus(state, nxt, t)]
+    .filter(o => o.status === 'atrasada' || (o.status === 'pendente' && o.date <= lim));
+  if (!list.length) return '';
+  const late = list.filter(o => o.status === 'atrasada').length;
+  return `<div class="card mt" style="${late ? 'border-color:var(--critical)' : ''}"><h2>Contas a pagar ${late ? `<span class="chip neg">${late} atrasada(s)</span>` : ''}<span class="right"><button class="btn ghost sm" data-tab="pagar">Ver todas →</button></span></h2>
+    <div class="list">${list.map(o => dueRow(o, t)).join('')}</div></div>`;
+}
+function viewPagar() {
+  const t = today();
+  const key = ui.payMonth || monthKey(t);
+  const occ = C.billsStatus(state, key, t);
+  const prevLate = key === monthKey(t) ? C.billsStatus(state, addMonths(key, -1), t).filter(o => o.status === 'atrasada') : [];
+  const all = [...prevLate, ...occ];
+  const sum = st => round2(all.filter(o => st.includes(o.status)).reduce((a, o) => a + o.amount, 0));
+  const hasDesp = live(state.recurring).some(r => r.kind === 'despesa');
+  const calInfo = Cal.calendarOn()
+    ? `<span class="chip ok">ativos</span> <span class="tiny">atualizados ${localStorage.getItem('calendarSyncedAt') ? new Date(localStorage.getItem('calendarSyncedAt')).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—'}</span>`
+    : '<span class="chip">desligados neste aparelho</span>';
+  return `<div class="grid g3">
+      <div class="card stat"><div class="label">A pagar em ${monthLabel(key, true).split(' ')[0]}</div><div class="value">${money(-sum(['pendente', 'atrasada']))}</div><div class="sub">${all.filter(o => o.status === 'pendente').length} a vencer</div></div>
+      <div class="card stat"><div class="label">Atrasadas</div><div class="value">${money(-sum(['atrasada']))}</div><div class="sub">${all.filter(o => o.status === 'atrasada').length} conta(s)</div></div>
+      <div class="card stat"><div class="label">Já pagas</div><div class="value">${money(-sum(['paga']))}</div><div class="sub">${all.filter(o => o.status === 'paga').length} conta(s)</div></div>
+    </div>
+    ${localStorage.getItem('calendarDirty') && Cal.calendarOn() ? `<div class="banner warn mt"><span>Você alterou contas a pagar — atualize os lembretes no Google Agenda.</span><button class="btn sm" data-act="syncCal">Atualizar lembretes</button></div>` : ''}
+    <div class="card mt"><h2>
+        <button class="btn ghost sm" data-act="payMonth" data-d="-1" aria-label="Mês anterior">‹</button>${monthLabel(key, true)}<button class="btn ghost sm" data-act="payMonth" data-d="1" aria-label="Próximo mês">›</button>
+        <span class="right"><button class="btn sm primary" data-act="newRec" data-kind="despesa">+ Conta a pagar</button></span></h2>
+      ${all.length ? `<div class="list">${all.map(o => dueRow(o, t)).join('')}</div>` : `<div class="empty">${hasDesp ? 'Nenhum vencimento neste mês.' : 'Cadastre aluguel, luz, internet, seguro… com o dia do vencimento.'}</div>`}
+      <p class="tiny mt">O app marca como paga sozinho quando acha o pagamento no extrato (mesma categoria e valor parecido, ou o “texto no extrato” da conta). Se errar, use “Desfazer”.</p>
+    </div>
+    <div class="card mt"><h2>Lembretes no celular ${calInfo}</h2>
+      <p class="small muted">Cria no seu <b>Google Agenda</b> um evento às 9h do dia de cada vencimento, com aviso na <b>véspera</b> e no <b>dia</b>. Os avisos chegam pelo app Google Agenda mesmo com este app fechado. Cada pessoa ativa no próprio celular — sua esposa ativa no dela.</p>
+      <div class="row wrap"><button class="btn primary" data-act="syncCal" ${hasDesp ? '' : 'disabled'}>${Cal.calendarOn() ? 'Atualizar lembretes' : 'Ativar lembretes no Google Agenda'}</button></div>
+      <p class="tiny mt-s">Os lembretes são atualizados sozinhos quando você cria, muda ou exclui uma conta (se a autorização do Google ainda estiver válida; senão aparece um aviso aqui).</p>
+    </div>`;
+}
+function payForm(k) {
+  const [recId, date] = k.split('|');
+  const r = state.recurring.find(x => x.id === recId); if (!r) return;
+  modal(`<h2>Pagar: ${esc(r.name)}</h2><p class="small muted">Vencimento ${fmtDate(date)}</p>
+    <div class="form" id="payf" data-k="${esc(k)}">
+      <label class="f">Valor pago (R$)<input type="text" inputmode="decimal" name="amount" value="${String(r.amount || '').replace('.', ',')}"></label>
+      <label class="f">Data do pagamento<input type="date" name="date" value="${C.ymd(today())}"></label>
+    </div>
+    <div class="row mt"><button class="btn primary" data-act="savePay">Marcar como paga</button><button class="btn" data-act="closeModal">Cancelar</button></div>`);
+}
+let calTimer = null;
+function recChanged() {
+  localStorage.setItem('calendarDirty', '1');
+  if (!Cal.calendarOn()) { localStorage.removeItem('calendarDirty'); return; }
+  clearTimeout(calTimer);
+  calTimer = setTimeout(async () => {
+    try { await Cal.syncReminders(state.recurring, false); localStorage.removeItem('calendarDirty'); }
+    catch { /* token vencido: o aviso aparece na aba A pagar */ }
+    if (ui.tab === 'pagar') render();
+  }, 800);
 }
 
 // ---- saldo de cada conta (tela inicial) ----
@@ -411,19 +494,19 @@ function viewProjection() {
 }
 
 // ---- Planejar: recorrências, categorias, regras ----
-const MODE_LABEL = { mensal: 'todo mês', semanal: 'toda semana', 'media-semanal': 'média semanal real' };
+const MODE_LABEL = { mensal: 'todo mês', semanal: 'toda semana', 'media-semanal': 'média semanal real', unica: 'uma vez' };
 const WD = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
 function viewPlan() {
   const rec = live(state.recurring);
   const cards = live(state.accounts).filter(a => a.kind === 'credit');
   const recRow = r => `<div class="li"><span class="sw" style="background:${catColor(r.category)}"></span>
-    <div class="main"><div class="title">${esc(r.name)}</div><div class="meta">${MODE_LABEL[r.mode]}${r.mode === 'mensal' ? ` · dia ${r.day}` : r.mode === 'semanal' ? ` · ${WD[r.weekday ?? 5]}` : ` · últimas ${r.avgWeeks || 8} semanas de “${esc(r.category)}”`}${r.payWith && r.payWith !== 'conta' ? ` · no ${esc(accName(r.payWith))}` : ''}${r.end ? ` · até ${r.end.slice(5, 7)}/${r.end.slice(0, 4)}` : ''}</div></div>
+    <div class="main"><div class="title">${esc(r.name)}</div><div class="meta">${MODE_LABEL[r.mode]}${r.mode === 'mensal' ? ` · dia ${r.day}` : r.mode === 'semanal' ? ` · ${WD[r.weekday ?? 5]}` : r.mode === 'unica' ? ` · ${r.date ? fmtDate(r.date) : ''}` : ` · últimas ${r.avgWeeks || 8} semanas de “${esc(r.category)}”`}${r.payWith && r.payWith !== 'conta' ? ` · no ${esc(accName(r.payWith))}` : ''}${r.end ? ` · até ${r.end.slice(5, 7)}/${r.end.slice(0, 4)}` : ''}</div></div>
     <div class="amt">${r.mode === 'media-semanal' ? `<span class="num">${brl(C.weeklyAverage(state, r.category, r.avgWeeks || 8, today()) || r.amount)}/sem</span>` : money(r.kind === 'receita' ? r.amount : -r.amount, true)}</div>
     <button class="btn ghost sm" data-act="editRec" data-id="${r.id}">✎</button></div>`;
   return `<div class="grid g2">
     <div class="card"><h2>Entradas previstas <span class="right"><button class="btn sm" data-act="newRec" data-kind="receita">+ Entrada</button></span></h2>
       <div class="list">${rec.filter(r => r.kind === 'receita').map(recRow).join('') || '<div class="empty small">Cadastre seu salário e a renda da sua esposa (use “média semanal real” para renda variável).</div>'}</div></div>
-    <div class="card"><h2>Contas fixas <span class="right"><button class="btn sm" data-act="newRec" data-kind="despesa">+ Conta fixa</button></span></h2>
+    <div class="card"><h2>Contas a pagar <span class="right"><button class="btn sm" data-act="newRec" data-kind="despesa">+ Conta a pagar</button></span></h2>
       <div class="list">${rec.filter(r => r.kind === 'despesa').map(recRow).join('') || '<div class="empty small">Aluguel, escola, luz, internet, plano de saúde…</div>'}</div></div>
   </div>
   <div class="grid g2 mt">
@@ -444,21 +527,26 @@ function recForm(r, kind) {
   const isNew = !r;
   r = r || { kind, mode: 'mensal', day: 5, weekday: 5, amount: '', name: '', category: kind === 'receita' ? 'Salário' : 'Moradia', payWith: 'conta', avgWeeks: 8 };
   const cards = live(state.accounts).filter(a => a.kind === 'credit');
-  modal(`<h2>${r.kind === 'receita' ? 'Entrada prevista' : 'Conta fixa'}</h2>
+  modal(`<h2>${r.kind === 'receita' ? 'Entrada prevista' : 'Conta a pagar'}</h2>
     <div class="form" id="recf" data-id="${r.id || ''}" data-kind="${r.kind}">
       <label class="f" style="grid-column:1/-1">Nome<input type="text" name="name" value="${esc(r.name)}" placeholder="${r.kind === 'receita' ? 'Salário' : 'Aluguel'}"></label>
       <label class="f">Frequência<select name="mode" data-chg="recMode">
         <option value="mensal" ${r.mode === 'mensal' ? 'selected' : ''}>Todo mês</option>
         <option value="semanal" ${r.mode === 'semanal' ? 'selected' : ''}>Toda semana (valor fixo)</option>
+        ${r.kind === 'despesa' ? `<option value="unica" ${r.mode === 'unica' ? 'selected' : ''}>Uma vez só</option>` : ''}
         ${r.kind === 'receita' ? `<option value="media-semanal" ${r.mode === 'media-semanal' ? 'selected' : ''}>Semanal variável (média real)</option>` : ''}</select></label>
-      <label class="f" data-show="mensal">Dia do mês<input type="number" min="1" max="31" name="day" value="${r.day || 5}"></label>
+      <label class="f" data-show="unica">Vencimento<input type="date" name="date" value="${r.date || C.ymd(today())}"></label>
+      <label class="f" data-show="mensal">Dia do vencimento<input type="number" min="1" max="31" name="day" value="${r.day || 5}"></label>
       <label class="f" data-show="semanal">Dia da semana<select name="weekday">${WD.map((w, i) => `<option value="${i}" ${(r.weekday ?? 5) === i ? 'selected' : ''}>${w}</option>`).join('')}</select></label>
       <label class="f" data-show="media-semanal">Média das últimas (semanas)<input type="number" min="2" max="26" name="avgWeeks" value="${r.avgWeeks || 8}"></label>
       <label class="f"><span data-lbl>${r.mode === 'media-semanal' ? 'Valor semanal se não houver histórico' : 'Valor (R$)'}</span><input type="text" inputmode="decimal" name="amount" value="${r.amount ? String(r.amount).replace('.', ',') : ''}"></label>
       <label class="f">Categoria<select name="category">${catOptions(r.category, r.kind)}</select></label>
       ${r.kind === 'despesa' ? `<label class="f">Pago com<select name="payWith"><option value="conta">Conta corrente</option>${cards.map(c => `<option value="${c.id}" ${r.payWith === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>` : ''}
-      <label class="f">Termina em (opcional)<input type="month" name="end" value="${r.end ? r.end.slice(0, 7) : ''}"></label>
+      <label class="f" data-hide="unica">Termina em (opcional)<input type="month" name="end" value="${r.end ? r.end.slice(0, 7) : ''}"></label>
+      ${r.kind === 'despesa' ? `<label class="f">Texto no extrato (opcional)<input type="text" name="match" value="${esc(r.match || '')}" placeholder="ex.: COPEL"></label>
+      <label class="f" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" name="remind" ${r.remind === false ? '' : 'checked'}> Lembrete no Google Agenda</label>` : ''}
     </div>
+    ${r.kind === 'despesa' ? '<p class="tiny">“Texto no extrato” ajuda o app a achar o pagamento sozinho (ex.: COPEL, SANEPAR, VIVO). Sem ele, o app procura pela mesma categoria e valor parecido.</p>' : ''}
     ${r.kind === 'receita' ? '<p class="tiny">Para renda que muda toda semana, use “Semanal variável”: o app calcula a média com os lançamentos reais dessa categoria (ex.: Renda freelancer).</p>' : ''}
     <div class="row mt"><button class="btn primary" data-act="saveRec">Salvar</button><button class="btn" data-act="closeModal">Cancelar</button><span class="spacer"></span>${!isNew ? `<button class="btn danger" data-act="delRec" data-id="${r.id}">Excluir</button>` : ''}</div>`);
   syncRecMode();
@@ -467,6 +555,7 @@ function syncRecMode() {
   const f = $('#recf'); if (!f) return;
   const mode = f.querySelector('[name=mode]').value;
   f.querySelectorAll('[data-show]').forEach(el => { el.style.display = el.dataset.show === mode ? '' : 'none'; });
+  f.querySelectorAll('[data-hide]').forEach(el => { el.style.display = el.dataset.hide === mode ? 'none' : ''; });
   const cat = f.querySelector('[name=category]');
   if (mode === 'media-semanal' && cat.value === 'Salário') cat.value = 'Renda freelancer';
   f.querySelector('[data-lbl]').textContent = mode === 'media-semanal' ? 'Valor semanal se não houver histórico' : 'Valor (R$)';
@@ -480,10 +569,13 @@ function saveRecForm() {
     avgWeeks: parseInt(g('avgWeeks').value, 10) || 8, amount: Math.abs(C.parseMoney(g('amount').value) || 0),
     category: g('category').value, payWith: g('payWith') ? g('payWith').value : 'conta', end: g('end').value || null, updatedAt: C.nowIso(),
   };
+  if (data.mode === 'unica') { data.date = g('date').value; data.end = null; if (!data.date) return toast('Informe o vencimento'); }
+  if (g('match')) { data.match = g('match').value.trim(); data.remind = g('remind').checked; }
   if (data.mode !== 'media-semanal' && !data.amount) return toast('Informe o valor');
   if (id) Object.assign(state.recurring.find(r => r.id === id), data);
   else state.recurring.push({ id: C.uid('rec'), start: monthKey(today()), ...data });
   closeModal(); save(); render();
+  if (data.kind === 'despesa') recChanged();
 }
 
 // ---- Ajustes ----
@@ -559,7 +651,17 @@ async function onClick(e) {
       case 'newRec': recForm(null, el.dataset.kind); break;
       case 'editRec': recForm(state.recurring.find(r => r.id === id)); break;
       case 'saveRec': saveRecForm(); break;
-      case 'delRec': { const r = state.recurring.find(r => r.id === id); r.deleted = true; touch(r); closeModal(); save(); render(); break; }
+      case 'delRec': { const r = state.recurring.find(r => r.id === id); r.deleted = true; touch(r); closeModal(); save(); render(); if (r.kind === 'despesa') recChanged(); break; }
+      case 'payBill': payForm(el.dataset.k); break;
+      case 'savePay': {
+        const f = $('#payf'); const amt = C.parseMoney(f.querySelector('[name=amount]').value);
+        state.billPayments = state.billPayments || {};
+        state.billPayments[f.dataset.k] = { paid: true, amount: isNaN(amt) ? null : Math.abs(amt), paidAt: f.querySelector('[name=date]').value, updatedAt: C.nowIso() };
+        closeModal(); save(); render(); toast('Conta marcada como paga'); break;
+      }
+      case 'unpayBill': state.billPayments = state.billPayments || {}; state.billPayments[el.dataset.k] = { paid: false, updatedAt: C.nowIso() }; save(); render(); break;
+      case 'payMonth': ui.payMonth = addMonths(ui.payMonth || monthKey(today()), +el.dataset.d); render(); break;
+      case 'syncCal': { const n = await Cal.syncReminders(state.recurring, true); localStorage.removeItem('calendarDirty'); render(); toast(`${n} lembrete(s) criados/atualizados no Google Agenda`); break; }
       case 'addCat': { const n = $('#newCat').value.trim(); if (!n) break; if (state.categories.some(c => c.id === n)) { toast('Já existe'); break; }
         state.categories.push({ id: n, name: n, group: $('#newCatG').value, color: '#519ced', fixed: false, budget: 0, updatedAt: C.nowIso() }); save(); render(); break; }
       case 'addRule': { const p = $('#rulePat').value.trim(); if (!p) break; state.rules.push({ id: C.uid('rule'), pattern: C.norm(p), category: $('#ruleCat').value, updatedAt: C.nowIso() }); save(); render(); break; }

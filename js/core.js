@@ -138,7 +138,7 @@ export function emptyState() {
     updatedAt: nowIso(),
     accounts: [], items: [], transactions: [], rules: [], recurring: [],
     categories: DEFAULT_CATEGORIES.map(c => ({ ...c, updatedAt: nowIso() })),
-    paidBills: {},
+    paidBills: {}, billPayments: {},
     settings: { projectionMonths: 12, variableLookback: 3, variableManual: null, minBalanceAlert: 0, updatedAt: nowIso() },
   };
 }
@@ -303,12 +303,16 @@ export function weeklyAverage(state, category, weeks, today) {
 // Valor de uma recorrência num mês. Se `fromDay` (mês corrente), só o que falta acontecer.
 export function recurringInMonth(state, r, key, today, fromDay = 0) {
   if (r.deleted) return 0;
-  if (r.start && key < r.start.slice(0, 7)) return 0;
+  if (r.mode !== 'unica' && r.start && key < r.start.slice(0, 7)) return 0;
   if (r.end && key > r.end.slice(0, 7)) return 0;
   const sign = r.kind === 'receita' ? 1 : -1;
   if (r.mode === 'mensal') {
     const day = Math.min(r.day || 1, daysInMonth(key));
     return day > fromDay ? sign * Math.abs(r.amount) : 0;
+  }
+  if (r.mode === 'unica') {
+    if (!r.date || r.date.slice(0, 7) !== key) return 0;
+    return parseYmd(r.date).getDate() > fromDay ? sign * Math.abs(r.amount) : 0;
   }
   if (r.mode === 'semanal') return sign * Math.abs(r.amount) * weekdayCount(key, r.weekday ?? 5, fromDay);
   if (r.mode === 'media-semanal') {
@@ -317,6 +321,66 @@ export function recurringInMonth(state, r, key, today, fromDay = 0) {
     return sign * round2(avg * days / 7);
   }
   return 0;
+}
+
+// ---------- contas a pagar ----------
+// Ocorrências (vencimentos) das despesas cadastradas num mês, com situação de pagamento.
+// state.billPayments[`${recId}|${YYYY-MM-DD}`] = { paid: true|false, amount, paidAt, updatedAt }
+export function dueOccurrences(state, key) {
+  const out = [];
+  const [y, m] = key.split('-').map(Number);
+  for (const r of live(state.recurring)) {
+    if (r.kind !== 'despesa') continue;
+    if (r.mode !== 'unica' && r.start && key < r.start.slice(0, 7)) continue;
+    if (r.end && key > r.end.slice(0, 7)) continue;
+    let days = [];
+    if (r.mode === 'mensal') days = [Math.min(r.day || 1, daysInMonth(key))];
+    else if (r.mode === 'unica') { if (r.date && r.date.slice(0, 7) === key) days = [parseYmd(r.date).getDate()]; }
+    else if (r.mode === 'semanal') for (let d = 1; d <= daysInMonth(key); d++) if (new Date(y, m - 1, d).getDay() === (r.weekday ?? 5)) days.push(d);
+    for (const d of days) out.push({ rec: r, date: `${key}-${pad(d)}`, key: `${r.id}|${key}-${pad(d)}`, expected: Math.abs(r.amount || 0) });
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date) || a.rec.name.localeCompare(b.rec.name));
+}
+
+// Procura no extrato um pagamento compatível (texto do extrato, ou mesma categoria e valor ±15%).
+export function findPayment(state, occ, used = new Set()) {
+  const r = occ.rec;
+  if (r.payWith && r.payWith !== 'conta') return null; // pago no cartão: vai para a fatura
+  const due = parseYmd(occ.date);
+  const from = new Date(due); from.setDate(from.getDate() - 12);
+  const to = new Date(due); to.setDate(to.getDate() + 7);
+  const f = ymd(from), t = ymd(to), pat = r.match ? norm(r.match) : '';
+  const cands = live(state.transactions).filter(x => x.amount < 0 && x.date >= f && x.date <= t && !used.has(x.id));
+  let best = null;
+  for (const x of cands) {
+    const v = -x.amount;
+    const byText = pat && norm(x.description).includes(pat);
+    const byCat = r.category && x.category === r.category && occ.expected > 0 && Math.abs(v - occ.expected) <= occ.expected * 0.15;
+    if (!byText && !byCat) continue;
+    const score = (byText ? 2 : 0) + (byCat ? 1 : 0) - Math.abs(v - occ.expected) / Math.max(occ.expected, 1);
+    if (!best || score > best.score) best = { tx: x, score };
+  }
+  return best ? best.tx : null;
+}
+
+// Situação de cada vencimento do mês: 'paga' | 'pendente' | 'atrasada' | 'cartao'
+export function billsStatus(state, key, today = new Date()) {
+  const occs = dueOccurrences(state, key);
+  const pays = state.billPayments || {};
+  const used = new Set(Object.values(pays).map(p => p.txId).filter(Boolean));
+  const t = ymd(today);
+  for (const o of occs) {
+    const p = pays[o.key];
+    o.amount = p && p.amount != null ? p.amount : o.expected;
+    if (o.rec.payWith && o.rec.payWith !== 'conta') { o.status = 'cartao'; continue; }
+    if (p && p.paid === true) { o.status = 'paga'; o.paidAt = p.paidAt; o.manual = true; continue; }
+    if (!(p && p.paid === false)) {
+      const tx = findPayment(state, o, used);
+      if (tx) { used.add(tx.id); o.status = 'paga'; o.paidAt = tx.date; o.tx = tx; o.amount = -tx.amount; continue; }
+    }
+    o.status = o.date < t ? 'atrasada' : 'pendente';
+  }
+  return occs;
 }
 
 // ---------- gastos variáveis ----------
@@ -399,8 +463,15 @@ export function projection(state, today = new Date(), monthsAhead) {
     const fromDay = i === 0 ? today.getDate() : 0;
     const frac = (daysInMonth(key) - fromDay) / daysInMonth(key);
     const row = { month: key, start: round2(bal), incomes: [], fixed: [], bills: [], variable: 0 };
+    const curBills = i === 0 ? billsStatus(state, key, today) : null;
     for (const r of live(state.recurring)) {
       if (r.kind === 'despesa' && r.payWith && r.payWith !== 'conta') continue;
+      if (curBills && r.kind === 'despesa' && ['mensal', 'unica', 'semanal'].includes(r.mode)) {
+        const open = curBills.filter(o => o.rec.id === r.id && (o.status === 'pendente' || o.status === 'atrasada'));
+        const tot = round2(open.reduce((a, o) => a + o.amount, 0));
+        if (tot) row.fixed.push({ name: r.name + (open.some(o => o.status === 'atrasada') ? ' (atrasada)' : ''), value: tot });
+        continue;
+      }
       const v = recurringInMonth(state, r, key, today, fromDay);
       if (!v) continue;
       (v > 0 ? row.incomes : row.fixed).push({ name: r.name, value: round2(Math.abs(v)) });
@@ -506,6 +577,9 @@ export function mergeStates(a, b) {
     out[k] = [...map.values()];
   }
   out.paidBills = { ...(b.paidBills || {}), ...(a.paidBills || {}) };
+  const bp = { ...(b.billPayments || {}) };
+  for (const [k, v] of Object.entries(a.billPayments || {})) if (!bp[k] || (v.updatedAt || '') >= (bp[k].updatedAt || '')) bp[k] = v;
+  out.billPayments = bp;
   out.settings = (a.settings?.updatedAt || '') >= (b.settings?.updatedAt || '') ? a.settings : b.settings;
   out.billsCache = { ...(b.billsCache || {}), ...(a.billsCache || {}) };
   out.updatedAt = nowIso();
