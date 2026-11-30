@@ -146,3 +146,11 @@ details summary { cursor: pointer; color: var(--accent); font-weight: 500; }
   .li.tx select.cat { order: 3; margin-left: 20px; max-width: none; flex: 1; }
   .li.tx .btn { order: 4; }
 }
+
+@media (max-width: 640px) {
+  .li.due { flex-wrap: wrap; gap: 4px 10px; }
+  .li.due .main { flex: 1 1 calc(100% - 60px); }
+  .li.due .amt { margin-left: 54px; flex: 1; }
+  .li.due .title { white-space: normal; }
+}
+label.f > span[data-lbl] { font-size: .82rem; color: var(--text-2); }
