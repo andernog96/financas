@@ -5,7 +5,7 @@ export function demoState(today = new Date()) {
   const s = emptyState();
   const t0 = nowIso();
   s.accounts = [
-    { id: 'acc_cc', name: 'Conta corrente •1234', kind: 'checking', source: 'manual', initialBalance: 3200, includeInBalance: true, updatedAt: t0 },
+    { id: 'acc_cc', name: 'Sicredi Conta •1234', kind: 'checking', source: 'manual', initialBalance: 3200, includeInBalance: true, updatedAt: t0 },
     { id: 'acc_card1', name: 'Cartão Nubank', kind: 'credit', source: 'manual', closeDay: 3, dueDay: 10, creditLimit: 8000, includeInBalance: false, updatedAt: t0 },
     { id: 'acc_card2', name: 'Cartão Itaú', kind: 'credit', source: 'manual', closeDay: 20, dueDay: 28, creditLimit: 5000, includeInBalance: false, updatedAt: t0 },
   ];
@@ -46,6 +46,16 @@ export function demoState(today = new Date()) {
   const p2 = new Date(today); p2.setMonth(p2.getMonth() - 1); p2.setDate(25);
   for (let n = 1; n <= 2; n++) add('acc_card2', p2, `LEROY MERLIN ${n}/6`, -250, { installment: { n, total: 6, totalAmount: 1500, purchaseDate: ymd(p2) } });
   s.transactions = tx;
+  const mm = n => { const x = new Date(today); x.setMonth(x.getMonth() + n); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}`; };
+  const dd = n => { const x = new Date(today); x.setDate(x.getDate() - n); return ymd(x); };
+  s.goals = [
+    { id: 'g1', name: 'Reserva de emergência', emoji: '🛟', color: '#0aac23', target: 30000, deadline: mm(14), mode: 'manual', updatedAt: t0,
+      contributions: [{ id: 'c1', date: dd(80), amount: 8000 }, { id: 'c2', date: dd(50), amount: 1500 }, { id: 'c3', date: dd(20), amount: 1500 }] },
+    { id: 'g2', name: 'Viagem de férias', emoji: '✈️', color: '#257de0', target: 8000, deadline: mm(7), mode: 'manual', updatedAt: t0,
+      contributions: [{ id: 'c4', date: dd(60), amount: 1200 }, { id: 'c5', date: dd(10), amount: 600 }] },
+    { id: 'g3', name: 'Troca do carro', emoji: '🚗', color: '#6a4ce2', target: 25000, deadline: null, mode: 'manual', updatedAt: t0,
+      contributions: [{ id: 'c6', date: dd(30), amount: 25000 }] },
+  ];
   // saldo atual da conta ≈ R$ 2.400
   const ccSum = tx.filter(t => t.accountId === 'acc_cc').reduce((a, t) => a + t.amount, 0);
   s.accounts[0].initialBalance = round2(2400 - ccSum);

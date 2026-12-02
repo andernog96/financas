@@ -54,7 +54,10 @@ export const refreshItem = id => api(`/items/${id}/refresh`, { method: 'POST' })
 // Sincroniza uma conexão: contas, transações (desde a última sincronização) e faturas.
 export async function syncItem(state, item, onProgress = () => {}) {
   const info = await getItem(item.id).catch(() => null);
-  if (info) { item.status = info.status; item.connectorName = info.connector?.name || item.connectorName; }
+  if (info) {
+    item.status = info.status; item.connectorName = info.connector?.name || item.connectorName;
+    item.connectorImage = info.connector?.imageUrl || item.connectorImage; item.connectorColor = info.connector?.primaryColor || item.connectorColor;
+  }
   const accounts = await api(`/accounts?itemId=${encodeURIComponent(item.id)}`);
   let added = 0;
   for (const a of accounts) {

@@ -4,6 +4,7 @@ import * as Pluggy from './pluggy.js';
 import { demoState } from './demo.js';
 import { CONFIG } from './config.js';
 import * as Cal from './calendar.js';
+import { bankIcon } from './banks.js';
 
 const { brl, live, monthKey, monthLabel, addMonths, round2 } = C;
 const $ = s => document.querySelector(s);
@@ -85,13 +86,15 @@ const ICONS = {
   inicio: 'M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z',
   lancamentos: 'M4 6h16M4 12h16M4 18h10',
   pagar: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M9 15l2 2 4-4',
+  metas: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 12h.01',
   cartoes: 'M3 6h18v12H3zM3 10h18M7 15h4',
   projecao: 'M3 20h18M5 16l4-5 4 3 6-8',
   planejar: 'M8 3v3M16 3v3M4 8h16v12H4zM8 13h3M8 17h6',
   ajustes: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM4 12h2M18 12h2M12 4v2M12 18v2M6.3 6.3l1.4 1.4M16.3 16.3l1.4 1.4M6.3 17.7l1.4-1.4M16.3 7.7l1.4-1.4',
 };
-const TABS = [['inicio', 'Início'], ['pagar', 'A pagar'], ['lancamentos', 'Lançamentos'], ['cartoes', 'Cartões'], ['projecao', 'Projeção'], ['planejar', 'Planejar'], ['ajustes', 'Ajustes']];
+const TABS = [['inicio', 'Início'], ['pagar', 'A pagar'], ['lancamentos', 'Extrato'], ['cartoes', 'Cartões'], ['metas', 'Metas'], ['projecao', 'Projeção'], ['planejar', 'Planejar']];
 function renderTabs() {
+  $('#gear')?.classList.toggle('on', ui.tab === 'ajustes');
   $('#tabs').innerHTML = TABS.map(([id, label]) => `<button data-tab="${id}" class="${ui.tab === id ? 'on' : ''}">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${ICONS[id]}"/></svg>${label}</button>`).join('');
 }
@@ -102,13 +105,14 @@ const catOptions = (sel, group) => {
     .map(c => `<option ${c.id === sel ? 'selected' : ''} value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</optgroup>`).join('');
 };
 const accName = id => (state.accounts.find(a => a.id === id) || {}).name || '—';
+const accIcon = (id, small = true) => { const a = state.accounts.find(x => x.id === id); return a ? bankIcon(a, state.items || [], small) : ''; };
 const catColor = id => (C.catById(state, id) || {}).color || '#9c9c9c';
 
 // ---------------- render ----------------
 function render() {
   renderTabs();
   const v = $('#view');
-  const views = { inicio: viewHome, pagar: viewPagar, lancamentos: viewTx, cartoes: viewCards, projecao: viewProjection, planejar: viewPlan, ajustes: viewSettings };
+  const views = { inicio: viewHome, pagar: viewPagar, metas: viewMetas, lancamentos: viewTx, cartoes: viewCards, projecao: viewProjection, planejar: viewPlan, ajustes: viewSettings };
   v.innerHTML = (state.demo ? `<div class="banner warn"><span><b>Modo demonstração</b> — dados fictícios.</span><span class="spacer"></span><button class="btn sm" data-act="exitDemo">Sair da demonstração</button></div>` : '')
     + (views[ui.tab] || viewHome)();
   if (ui.tab === 'inicio' || ui.tab === 'projecao') mountChart();
@@ -151,10 +155,11 @@ function viewHome() {
   </div>
   ${dueSoonCard(t)}
   ${accountsCard(t, upcoming)}
+  ${goalsHomeCard(t)}
   <div class="grid g-main mt">
     <div class="card"><h2>Saldo previsto no fim de cada mês <span class="right"><button class="btn ghost sm" data-tab="projecao">Detalhar →</button></span></h2><div class="chart" id="chart"></div></div>
     <div class="card"><h2>Próximas faturas</h2>${upcoming.length ? `<div class="list">${upcoming.map(({ c, m, b }) => `
-      <div class="li"><div class="main"><div class="title">${esc(c.name)}</div><div class="meta">vence ${String(c.dueDay).padStart(2, '0')}/${m.slice(5)}/${m.slice(0, 4)} ${b.projected ? `<span class="chip">${brl(b.projected)} em parcelas</span>` : ''}</div></div><div class="amt">${money(-b.total)}</div></div>`).join('')}</div>`
+      <div class="li">${bankIcon(c, state.items || [])}<div class="main"><div class="title">${esc(c.name)}</div><div class="meta">vence ${String(c.dueDay).padStart(2, '0')}/${m.slice(5)}/${m.slice(0, 4)} ${b.projected ? `<span class="chip">${brl(b.projected)} em parcelas</span>` : ''}</div></div><div class="amt">${money(-b.total)}</div></div>`).join('')}</div>`
       : '<div class="empty small">Nenhum cartão cadastrado.</div>'}</div>
   </div>
   <div class="grid g2 mt">
@@ -251,6 +256,89 @@ function recChanged() {
   }, 800);
 }
 
+// ---- metas ----
+const GOAL_COLORS = ['#257de0', '#0aac23', '#6a4ce2', '#f47230', '#e24d8b', '#00a888', '#d28e05', '#dc3c3d'];
+const GOAL_EMOJI = ['🎯', '🏠', '🚗', '✈️', '🛟', '🎓', '💍', '👶', '🏖️', '💻', '🛠️', '💰'];
+function goalCard(g, t, compact = false) {
+  const p = C.goalProgress(state, g, t);
+  const color = g.color || GOAL_COLORS[0];
+  const acc = g.mode === 'conta' ? state.accounts.find(a => a.id === g.accountId) : null;
+  let hint = '';
+  if (p.done) hint = '<span class="chip ok">Meta atingida! 🎉</span>';
+  else if (p.perMonth != null) {
+    const late = p.monthsLeft <= 0;
+    hint = late ? `<span class="chip neg">prazo vencido</span> faltam ${brl(p.remaining)}`
+      : `Guardar <b>${brl(p.perMonth)}/mês</b> até ${monthLabel(g.deadline, true)}${p.pace != null && p.pace > 0 ? ` · ritmo atual ${brl(p.pace)}/mês ${p.pace >= p.perMonth ? '✅' : '⚠️'}` : ''}`;
+  } else hint = `Faltam ${brl(p.remaining)}`;
+  return `<div class="goal ${p.done ? 'done' : ''}">
+    <div class="goal-top"><div class="goal-emoji" style="background:${color}22">${esc(g.emoji || '🎯')}</div>
+      <div class="main" style="flex:1;min-width:0"><div class="title" style="font-weight:600">${esc(g.name)}</div>
+        <div class="tiny">${acc ? `saldo da conta ${esc(acc.name)}` : (g.deadline ? `prazo: ${monthLabel(g.deadline, true)}` : 'sem prazo')}</div></div>
+      <b class="num" style="font-size:1.1rem">${Math.floor(p.pct)}%</b></div>
+    <div class="goal-bar" role="progressbar" aria-valuenow="${Math.round(p.pct)}" aria-valuemin="0" aria-valuemax="100" aria-label="${esc(g.name)}"><div style="width:${Math.max(p.pct, p.saved > 0 ? 2 : 0)}%;background:${color}"></div></div>
+    <div class="goal-nums"><span class="num"><b>${brl(p.saved)}</b> <span class="muted">de ${brl(p.target)}</span></span></div>
+    ${compact ? '' : `<div class="small muted mt-s">${hint}</div>
+    <div class="row mt-s wrap">${g.mode === 'conta' ? '' : `<button class="btn sm primary" data-act="goalAdd" data-id="${g.id}" data-sign="1">+ Guardar</button><button class="btn sm" data-act="goalAdd" data-id="${g.id}" data-sign="-1">Retirar</button>`}
+      <span class="spacer"></span><button class="btn ghost sm" data-act="goalEdit" data-id="${g.id}">Editar</button></div>`}
+  </div>`;
+}
+function goalsHomeCard(t) {
+  const gs = live(state.goals || []);
+  if (!gs.length) return '';
+  return `<div class="card mt"><h2>Metas <span class="right"><button class="btn ghost sm" data-tab="metas">Ver todas →</button></span></h2>
+    <div class="grid ${gs.length > 1 ? 'g3' : ''}">${gs.slice(0, 3).map(g => goalCard(g, t, true)).join('')}</div></div>`;
+}
+function viewMetas() {
+  const t = today();
+  const gs = live(state.goals || []);
+  const tot = gs.reduce((a, g) => { const p = C.goalProgress(state, g, t); a.s += p.saved; a.t += p.target; return a; }, { s: 0, t: 0 });
+  const pct = tot.t ? Math.min(100, tot.s / tot.t * 100) : 0;
+  return `<div class="card"><h2>Metas da família <span class="right"><button class="btn primary sm" data-act="goalNew">+ Nova meta</button></span></h2>
+      ${gs.length ? `<div class="row between small"><span class="muted">Total guardado</span><span class="num"><b>${brl(tot.s)}</b> de ${brl(tot.t)}</span></div>
+      <div class="goal-bar"><div style="width:${pct}%;background:var(--series-1)"></div></div>` : `<div class="empty">Crie metas como <b>reserva de emergência</b>, <b>viagem</b>, <b>troca de carro</b> ou <b>entrada do apartamento</b> e acompanhe pela barra de progresso.</div>`}
+    </div>
+    ${gs.length ? `<div class="grid g2 mt">${gs.map(g => goalCard(g, t)).join('')}</div>` : ''}
+    <p class="tiny mt">Cada valor que vocês guardam entra pelo botão “+ Guardar”. Se o dinheiro da meta fica numa conta separada (ex.: poupança ou caixinha), escolha “saldo de uma conta” e a barra acompanha o saldo sozinha.</p>`;
+}
+function goalForm(g) {
+  const isNew = !g;
+  g = g || { name: '', emoji: '🎯', color: GOAL_COLORS[live(state.goals || []).length % GOAL_COLORS.length], target: '', deadline: '', mode: 'manual' };
+  const accs = live(state.accounts).filter(a => a.kind !== 'credit');
+  modal(`<h2>${isNew ? 'Nova meta' : 'Editar meta'}</h2>
+    <div class="form" id="goalf" data-id="${g.id || ''}">
+      <label class="f" style="grid-column:1/-1">Nome<input type="text" name="name" value="${esc(g.name)}" placeholder="ex.: Reserva de emergência"></label>
+      <label class="f">Valor da meta (R$)<input type="text" inputmode="decimal" name="target" value="${g.target ? String(g.target).replace('.', ',') : ''}"></label>
+      <label class="f">Prazo (opcional)<input type="month" name="deadline" value="${g.deadline || ''}"></label>
+      <label class="f">Como acompanhar<select name="mode" data-chg="goalMode">
+        <option value="manual" ${g.mode !== 'conta' ? 'selected' : ''}>Lançando o que guardo</option>
+        <option value="conta" ${g.mode === 'conta' ? 'selected' : ''} ${accs.length ? '' : 'disabled'}>Saldo de uma conta</option></select></label>
+      <label class="f" data-goal="conta">Conta<select name="accountId">${accs.map(a => `<option value="${a.id}" ${a.id === g.accountId ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
+      ${isNew ? `<label class="f" data-goal="manual">Já tenho guardado (R$)<input type="text" inputmode="decimal" name="initial" placeholder="0,00"></label>` : ''}
+    </div>
+    <div class="mt-s small muted">Ícone</div>
+    <div class="row wrap" id="goalEmoji">${GOAL_EMOJI.map(e => `<button type="button" class="btn sm ${e === g.emoji ? 'primary' : ''}" data-act="goalEmoji" data-e="${e}">${e}</button>`).join('')}</div>
+    <div class="mt-s small muted">Cor</div>
+    <div class="row wrap" id="goalColor">${GOAL_COLORS.map(c => `<button type="button" aria-label="cor" data-act="goalColor" data-c="${c}" style="width:28px;height:28px;border-radius:50%;background:${c};border:3px solid ${c === g.color ? 'var(--text)' : 'transparent'};cursor:pointer"></button>`).join('')}</div>
+    <div class="row mt"><button class="btn primary" data-act="goalSave">Salvar</button><button class="btn" data-act="closeModal">Cancelar</button><span class="spacer"></span>
+      ${!isNew ? `<button class="btn danger" data-act="goalDel" data-id="${g.id}">Excluir</button>` : ''}</div>`);
+  const f = $('#goalf'); f.dataset.emoji = g.emoji; f.dataset.color = g.color;
+  syncGoalMode();
+}
+function syncGoalMode() {
+  const f = $('#goalf'); if (!f) return;
+  const m = f.querySelector('[name=mode]').value;
+  f.querySelectorAll('[data-goal]').forEach(el => { el.style.display = el.dataset.goal === m ? '' : 'none'; });
+}
+function goalAddForm(id, sign) {
+  const g = state.goals.find(x => x.id === id); if (!g) return;
+  modal(`<h2>${sign > 0 ? 'Guardar em' : 'Retirar de'}: ${esc(g.emoji || '')} ${esc(g.name)}</h2>
+    <div class="form" id="gaddf" data-id="${id}" data-sign="${sign}">
+      <label class="f">Valor (R$)<input type="text" inputmode="decimal" name="amount" autofocus></label>
+      <label class="f">Data<input type="date" name="date" value="${C.ymd(today())}"></label></div>
+    <div class="row mt"><button class="btn primary" data-act="goalAddSave">${sign > 0 ? 'Guardar' : 'Retirar'}</button><button class="btn" data-act="closeModal">Cancelar</button></div>
+    ${(g.contributions || []).length ? `<details class="mt small"><summary>Histórico</summary><div class="list mt-s">${[...g.contributions].sort((a, b) => b.date.localeCompare(a.date)).map(c => `<div class="li"><div class="main">${fmtDate(c.date)}</div><div class="amt">${money(c.amount, true)}</div><button class="btn ghost sm danger" data-act="goalContribDel" data-id="${id}" data-c="${c.id}">✕</button></div>`).join('')}</div></details>` : ''}`);
+}
+
 // ---- saldo de cada conta (tela inicial) ----
 const KIND_LABEL = { checking: 'Conta corrente', savings: 'Poupança', cash: 'Dinheiro', credit: 'Cartão' };
 function accountsCard(t, upcoming) {
@@ -259,13 +347,13 @@ function accountsCard(t, upcoming) {
   const cash = accs.filter(a => a.kind !== 'credit').map(a => ({ a, v: C.accountBalance(state, a) })).sort((x, y) => y.v - x.v);
   const cards = accs.filter(a => a.kind === 'credit');
   const when = a => a.source === 'pluggy' && a.balanceAt ? `atualizado ${new Date(a.balanceAt).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}` : (a.source === 'pluggy' ? '' : 'manual');
-  const cashRows = cash.map(({ a, v }) => `<div class="li"><div class="main"><div class="title">${esc(a.name)}</div>
+  const cashRows = cash.map(({ a, v }) => `<div class="li">${bankIcon(a, state.items || [])}<div class="main"><div class="title">${esc(a.name)}</div>
       <div class="meta"><span>${KIND_LABEL[a.kind] || ''}</span>${when(a) ? `<span>· ${when(a)}</span>` : ''}${a.includeInBalance === false ? '<span class="chip">fora do saldo</span>' : ''}</div></div>
       <div class="amt">${money(v)}</div></div>`).join('');
   const cardRows = cards.map(c => {
     const up = upcoming.find(u => u.c.id === c.id);
     const avail = c.available != null ? c.available : null;
-    return `<div class="li"><div class="main"><div class="title">${esc(c.name)}</div>
+    return `<div class="li">${bankIcon(c, state.items || [])}<div class="main"><div class="title">${esc(c.name)}</div>
       <div class="meta"><span>${up ? `fatura ${monthLabel(up.m)} · vence dia ${c.dueDay}` : 'sem fatura em aberto'}</span>${avail != null ? `<span>· disponível ${brl(avail)}</span>` : ''}</div></div>
       <div class="amt">${money(up ? -up.b.total : 0)}</div></div>`;
   }).join('');
@@ -353,7 +441,7 @@ function viewTx() {
     return `${head}<div class="li tx">
       <span class="sw" style="background:${catColor(t.category)}"></span>
       <div class="main"><div class="title">${esc(t.description)}</div>
-        <div class="meta"><span>${esc(accName(t.accountId))}</span>${t.installment ? `<span class="chip">parcela ${t.installment.n}/${t.installment.total}</span>` : ''}${t.note ? `<span>· ${esc(t.note)}</span>` : ''}${t.source === 'manual' ? '<span class="chip">manual</span>' : ''}</div></div>
+        <div class="meta"><span class="row" style="gap:5px">${accIcon(t.accountId)}${esc(accName(t.accountId))}</span>${t.installment ? `<span class="chip">parcela ${t.installment.n}/${t.installment.total}</span>` : ''}${t.note ? `<span>· ${esc(t.note)}</span>` : ''}${t.source === 'manual' ? '<span class="chip">manual</span>' : ''}</div></div>
       <select class="cat" data-chg="txCat" data-id="${esc(t.id)}">${catOptions(t.category)}</select>
       <div class="amt">${money(t.amount, true)}</div>
       <button class="btn ghost sm" data-act="editTx" data-id="${esc(t.id)}" aria-label="Editar">✎</button></div>`;
@@ -443,7 +531,7 @@ function viewCards() {
     const future = Object.keys(bills).filter(m => m > monthKey(t)).reduce((s, m) => s + bills[m].projected, 0);
     const used = !c.creditLimit ? null : c.available != null ? c.creditLimit - c.available
       : round2(Object.keys(bills).filter(m => !C.isBillPaid(state, c, m, t)).reduce((s, m) => s + bills[m].total, 0));
-    return `<div class="card"><h2>${esc(c.name)} <span class="right tiny">fecha dia ${c.closeDay} · vence dia ${c.dueDay}</span></h2>
+    return `<div class="card"><h2>${bankIcon(c, state.items || [])}${esc(c.name)} <span class="right tiny">fecha dia ${c.closeDay} · vence dia ${c.dueDay}</span></h2>
       ${c.creditLimit ? `<div class="row between small"><span class="muted">Limite usado</span><span class="num">${brl(used)} de ${brl(c.creditLimit)}</span></div><div class="progress mt-s"><div style="width:${Math.min(100, used / c.creditLimit * 100)}%"></div></div>` : ''}
       <div class="row between mt"><span class="muted small">Parcelas já comprometidas nos próximos meses</span><b class="num">${brl(future)}</b></div>
       <div class="grid mt">${months.slice(0, 8).map(m => {
@@ -607,13 +695,17 @@ function viewSettings() {
   </div>
   <div class="card mt"><h2>Contas e cartões <span class="right"><button class="btn sm" data-act="newAcc">+ Conta manual</button></span></h2>
     <div class="scroll-x"><table class="tbl"><tr><th>Nome</th><th>Tipo</th><th>Saldo</th><th>Entra no saldo</th><th>Fecha / vence</th><th></th></tr>
-    ${accs.map(a => `<tr><td><input type="text" value="${esc(a.name)}" data-chg="accName" data-id="${a.id}" style="width:100%;min-width:160px"></td>
+    ${accs.map(a => `<tr><td><div class="row" style="gap:8px">${bankIcon(a, state.items || [])}<input type="text" value="${esc(a.name)}" data-chg="accName" data-id="${a.id}" style="width:100%;min-width:160px"></div></td>
       <td>${{ checking: 'Conta corrente', savings: 'Poupança', cash: 'Dinheiro', credit: 'Cartão' }[a.kind]}${a.source === 'pluggy' ? ' <span class="chip">Open Finance</span>' : ''}</td>
       <td>${a.kind === 'credit' ? '—' : brl(C.accountBalance(state, a))}</td>
       <td>${a.kind === 'credit' ? '—' : `<input type="checkbox" data-chg="accInc" data-id="${a.id}" ${a.includeInBalance !== false ? 'checked' : ''}>`}</td>
       <td>${a.kind === 'credit' ? `<input type="number" min="1" max="31" style="width:60px" data-chg="accClose" data-id="${a.id}" value="${a.closeDay}"> / <input type="number" min="1" max="31" style="width:60px" data-chg="accDue" data-id="${a.id}" value="${a.dueDay}">` : '—'}</td>
       <td><button class="btn ghost sm" data-act="importFor" data-id="${a.id}">Importar OFX/CSV</button>${a.source !== 'pluggy' ? `<button class="btn ghost sm danger" data-act="delAcc" data-id="${a.id}">Excluir</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">Nenhuma conta ainda.</td></tr>'}
     </table></div><input type="file" id="importFile" accept=".ofx,.csv,.txt" hidden></div>
+  <div class="card mt"><h2>Aparência</h2><div class="row wrap">
+    <label class="row" style="gap:6px"><input type="radio" name="theme" value="light" data-chg="theme" ${(localStorage.getItem('theme') || 'light') === 'light' ? 'checked' : ''}> Claro</label>
+    <label class="row" style="gap:6px"><input type="radio" name="theme" value="dark" data-chg="theme" ${localStorage.getItem('theme') === 'dark' ? 'checked' : ''}> Escuro</label>
+    <span class="tiny">Vale só para este aparelho. Para o ícone do banco aparecer, o nome da conta precisa ter o nome do banco (ex.: “Nubank”, “Itaú”).</span></div></div>
   <div class="card mt"><h2>Backup</h2><div class="row wrap"><button class="btn" data-act="exportJson">Baixar backup (JSON)</button><label class="btn">Restaurar backup<input type="file" id="restoreFile" accept=".json" hidden></label>${state.demo ? '' : '<button class="btn" data-act="demo">Ver demonstração</button>'}</div></div>`;
 }
 
@@ -652,6 +744,38 @@ async function onClick(e) {
       case 'editRec': recForm(state.recurring.find(r => r.id === id)); break;
       case 'saveRec': saveRecForm(); break;
       case 'delRec': { const r = state.recurring.find(r => r.id === id); r.deleted = true; touch(r); closeModal(); save(); render(); if (r.kind === 'despesa') recChanged(); break; }
+      case 'goalNew': goalForm(); break;
+      case 'goalEdit': goalForm(state.goals.find(g => g.id === id)); break;
+      case 'goalEmoji': { const f = $('#goalf'); f.dataset.emoji = el.dataset.e; document.querySelectorAll('#goalEmoji .btn').forEach(b => b.classList.toggle('primary', b === el)); break; }
+      case 'goalColor': { const f = $('#goalf'); f.dataset.color = el.dataset.c; document.querySelectorAll('#goalColor button').forEach(b => { b.style.borderColor = b === el ? 'var(--text)' : 'transparent'; }); break; }
+      case 'goalSave': {
+        const f = $('#goalf'); const g_ = n => f.querySelector(`[name=${n}]`);
+        const target = C.parseMoney(g_('target').value);
+        if (!g_('name').value.trim()) { toast('Dê um nome para a meta'); break; }
+        if (!target || isNaN(target)) { toast('Informe o valor da meta'); break; }
+        state.goals = state.goals || [];
+        const data = { name: g_('name').value.trim(), target: Math.abs(target), deadline: g_('deadline').value || null, mode: g_('mode').value,
+          accountId: g_('mode').value === 'conta' ? g_('accountId').value : null, emoji: f.dataset.emoji, color: f.dataset.color, updatedAt: C.nowIso() };
+        if (f.dataset.id) Object.assign(state.goals.find(g => g.id === f.dataset.id), data);
+        else {
+          const ini = C.parseMoney(g_('initial')?.value || '');
+          state.goals.push({ id: C.uid('goal'), ...data, contributions: ini > 0 ? [{ id: C.uid('c'), date: C.ymd(today()), amount: round2(ini) }] : [] });
+        }
+        closeModal(); save(); render(); break;
+      }
+      case 'goalDel': if (confirm('Excluir esta meta?')) { const g = state.goals.find(x => x.id === id); g.deleted = true; touch(g); closeModal(); save(); render(); } break;
+      case 'goalAdd': goalAddForm(id, +el.dataset.sign); break;
+      case 'goalAddSave': {
+        const f = $('#gaddf'); const v = C.parseMoney(f.querySelector('[name=amount]').value);
+        if (!v || isNaN(v)) { toast('Informe o valor'); break; }
+        const g = state.goals.find(x => x.id === f.dataset.id);
+        g.contributions = g.contributions || [];
+        g.contributions.push({ id: C.uid('c'), date: f.querySelector('[name=date]').value, amount: round2(+f.dataset.sign * Math.abs(v)) });
+        touch(g); closeModal(); save(); render();
+        const p = C.goalProgress(state, g, today());
+        toast(p.done ? `Meta “${g.name}” atingida! 🎉` : `${g.name}: ${Math.floor(p.pct)}% concluída`); break;
+      }
+      case 'goalContribDel': { const g = state.goals.find(x => x.id === id); g.contributions = g.contributions.filter(c => c.id !== el.dataset.c); touch(g); save(); closeModal(); render(); break; }
       case 'payBill': payForm(el.dataset.k); break;
       case 'savePay': {
         const f = $('#payf'); const amt = C.parseMoney(f.querySelector('[name=amount]').value);
@@ -747,6 +871,7 @@ function onChange(e) {
     case 'uiQ': ui.q = el.value; render(); break;
     case 'txCat': changeTxCategory(id, el.value); break;
     case 'recMode': syncRecMode(); break;
+    case 'goalMode': syncGoalMode(); break;
     case 'projMonths': set(state.settings, { projectionMonths: +el.value }); render(); break;
     case 'lookback': set(state.settings, { variableLookback: +el.value }); render(); break;
     case 'varManual': set(state.settings, { variableManual: el.value.trim() === '' ? null : C.parseMoney(el.value) }); render(); break;
@@ -754,6 +879,7 @@ function onChange(e) {
     case 'catColor': set(cat, { color: el.value }); break;
     case 'catFixed': set(cat, { fixed: el.checked }); break;
     case 'catBudget': set(cat, { budget: C.parseMoney(el.value) || 0 }); break;
+    case 'theme': localStorage.setItem('theme', el.value); document.documentElement.dataset.theme = el.value; render(); break;
     case 'workerUrl': localStorage.setItem('workerUrl', el.value.trim()); break;
     case 'appKey': localStorage.setItem('appKey', el.value.trim()); break;
     case 'accName': set(acc, { name: el.value, customName: true }); break;

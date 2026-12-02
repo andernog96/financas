@@ -136,7 +136,7 @@ export function emptyState() {
   return {
     version: 1,
     updatedAt: nowIso(),
-    accounts: [], items: [], transactions: [], rules: [], recurring: [],
+    accounts: [], items: [], transactions: [], rules: [], recurring: [], goals: [],
     categories: DEFAULT_CATEGORIES.map(c => ({ ...c, updatedAt: nowIso() })),
     paidBills: {}, billPayments: {},
     settings: { projectionMonths: 12, variableLookback: 3, variableManual: null, minBalanceAlert: 0, updatedAt: nowIso() },
@@ -383,6 +383,34 @@ export function billsStatus(state, key, today = new Date()) {
   return occs;
 }
 
+// ---------- metas ----------
+// goal = { id, name, emoji, color, target, deadline: 'YYYY-MM'|null, mode: 'manual'|'conta', accountId,
+//          contributions: [{ id, date, amount }] }
+export function goalProgress(state, g, today = new Date()) {
+  let saved;
+  if (g.mode === 'conta') {
+    const acc = (state.accounts || []).find(a => a.id === g.accountId && !a.deleted);
+    saved = acc ? accountBalance(state, acc) : 0;
+  } else saved = (g.contributions || []).reduce((s, c) => s + (Number(c.amount) || 0), 0);
+  saved = round2(Math.max(0, saved));
+  const target = Math.max(0, Number(g.target) || 0);
+  const pct = target ? Math.min(100, (saved / target) * 100) : 0;
+  const remaining = round2(Math.max(0, target - saved));
+  let monthsLeft = null, perMonth = null;
+  if (g.deadline && remaining > 0) {
+    monthsLeft = monthDiff(monthKey(today), g.deadline) + 1;
+    perMonth = monthsLeft > 0 ? round2(remaining / monthsLeft) : remaining;
+  }
+  // ritmo: quanto entrou nos últimos 90 dias (só metas manuais)
+  let pace = null;
+  if (g.mode !== 'conta') {
+    const from = new Date(today); from.setDate(from.getDate() - 90);
+    const f = ymd(from);
+    pace = round2((g.contributions || []).filter(c => c.date >= f).reduce((s, c) => s + (Number(c.amount) || 0), 0) / 3);
+  }
+  return { saved, target, pct, remaining, monthsLeft, perMonth, pace, done: target > 0 && saved >= target };
+}
+
 // ---------- gastos variáveis ----------
 // Média mensal (últimos N meses fechados) de gastos que não são fatura/transferência/investimento
 // nem categoria fixa já coberta por uma recorrência.
@@ -568,7 +596,7 @@ export function hash(s) { let h = 5381; for (let i = 0; i < s.length; i++) h = (
 export function mergeStates(a, b) {
   if (!a) return b; if (!b) return a;
   const out = { ...a };
-  for (const k of ['accounts', 'items', 'transactions', 'rules', 'recurring', 'categories']) {
+  for (const k of ['accounts', 'items', 'transactions', 'rules', 'recurring', 'categories', 'goals']) {
     const map = new Map();
     for (const x of [...(a[k] || []), ...(b[k] || [])]) {
       const o = map.get(x.id);
