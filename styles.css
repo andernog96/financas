@@ -8,16 +8,14 @@
   --radius: 14px; --shadow: 0 1px 2px rgba(0,0,0,.04), 0 2px 8px rgba(0,0,0,.04);
   font-family: 'Outfit', system-ui, sans-serif;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --bg: #111214; --surface: #1b1c1f; --surface-2: #222327; --line: #2e3035;
-    --text: #efefef; --text-2: #a9adb3; --text-3: #7d8187;
-    --accent: #6aabf1; --accent-soft: #1d2a3b;
-    --pos: #3ccf5a; --neg: #ff7b7b; --neg-soft: #3a1f1f; --warn: #ffb547; --warn-soft: #33281a;
-    --series-1: #338ced; --critical: #eb6263;
-    --shadow: none;
-  }
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #111214; --surface: #1b1c1f; --surface-2: #222327; --line: #2e3035;
+  --text: #efefef; --text-2: #a9adb3; --text-3: #7d8187;
+  --accent: #6aabf1; --accent-soft: #1d2a3b;
+  --pos: #3ccf5a; --neg: #ff7b7b; --neg-soft: #3a1f1f; --warn: #ffb547; --warn-soft: #33281a;
+  --series-1: #338ced; --critical: #eb6263;
+  --shadow: none;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--text); font-size: 15px; line-height: 1.45; }
@@ -154,3 +152,22 @@ details summary { cursor: pointer; color: var(--accent); font-weight: 500; }
   .li.due .title { white-space: normal; }
 }
 label.f > span[data-lbl] { font-size: .82rem; color: var(--text-2); }
+
+/* cabeçalho: botão de ajustes */
+.icon-btn { border: 1px solid var(--line); background: var(--surface); border-radius: 10px; width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; color: var(--text-2); }
+.icon-btn.on { color: var(--accent); border-color: var(--accent); }
+.icon-btn svg { width: 18px; height: 18px; }
+
+/* ícones de banco */
+.bank { width: 34px; height: 34px; border-radius: 10px; flex: none; display: inline-flex; align-items: center; justify-content: center; font-size: .72rem; font-weight: 700; color: #fff; overflow: hidden; position: relative; }
+.bank img { width: 100%; height: 100%; object-fit: cover; background: #fff; position: absolute; inset: 0; }
+.bank.sm { width: 22px; height: 22px; border-radius: 6px; font-size: .55rem; }
+
+/* metas */
+.goal { border: 1px solid var(--line); border-radius: 14px; padding: 14px; background: var(--surface); }
+.goal-top { display: flex; align-items: center; gap: 10px; }
+.goal-emoji { width: 40px; height: 40px; border-radius: 12px; display: flex; align-items: center; justify-content: center; font-size: 1.3rem; flex: none; }
+.goal-bar { height: 12px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 99px; overflow: hidden; margin: 12px 0 6px; }
+.goal-bar > div { height: 100%; border-radius: 99px; transition: width .4s ease; }
+.goal-nums { display: flex; justify-content: space-between; font-size: .85rem; }
+.goal.done { border-color: #0aac23; }
